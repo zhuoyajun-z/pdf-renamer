@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>PDF重命名</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f5f5f5;
+            padding: 8px;
+            max-width: 480px;
+            margin: 0 auto;
+        }
+        input[type="text"], input[type="file"] {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 14px;
+            outline: none;
+        }
+        input[type="text"]:focus {
+            border-color: #07c160;
+        }
+        .btn {
+            width: 100%;
+            padding: 12px;
+            border: none;
+            border-radius: 6px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-primary {
+            background: #07c160;
+            color: #fff;
+        }
+        .btn-primary:active { background: #06ad56; }
+        .btn-share {
+            background: #07c160;
+            color: #fff;
+            padding: 6px 12px;
+            font-size: 13px;
+            width: auto;
+            border-radius: 4px;
+        }
+        .file-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 0;
+            border-bottom: 1px solid #f0f0f0;
+            font-size: 13px;
+        }
+        .file-item:last-child { border-bottom: none; }
+        .file-info {
+            flex: 1;
+            min-width: 0;
+        }
+        .file-name {
+            word-break: break-all;
+            line-height: 1.3;
+        }
+        .arrow { color: #999; margin: 0 3px; }
+        .new-name { color: #07c160; font-weight: 600; }
+        .file-status {
+            font-size: 11px;
+            margin-top: 2px;
+        }
+        .status-wait { color: #999; }
+        .status-done { color: #07c160; }
+        .toast {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.75);
+            color: #fff;
+            padding: 12px 20px;
+            border-radius: 6px;
+            font-size: 13px;
+            z-index: 1000;
+            display: none;
+        }
+        .copy-info {
+            font-size: 12px;
+            color: #07c160;
+            padding: 6px;
+            background: #f0fff4;
+            border-radius: 4px;
+            display: none;
+            margin-bottom: 8px;
+        }
+        .card {
+            background: #fff;
+            border-radius: 8px;
+            padding: 10px;
+            margin-bottom: 8px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <input type="text" id="keyword" placeholder="关键词">
+    </div>
+
+    <div class="card">
+        <input type="file" id="fileInput" multiple accept=".pdf">
+    </div>
+
+    <div class="card" id="listCard" style="display:none;">
+        <div id="fileList"></div>
+    </div>
+
+    <button class="btn btn-primary" id="execBtn" style="display:none;">执行</button>
+
+    <div class="card" id="shareCard" style="display:none;">
+        <div class="copy-info" id="copyInfo"></div>
+        <div id="shareList"></div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+<script>
+const rules = [
+    { key: "bz", name: "标志" },
+    { key: "32743", name: "驾意" },
+    { key: "30507", name: "交强" },
+    { key: "30501", name: "商业" },
+    { key: "0507", name: "交强" },
+    { key: "0501", name: "商业" },
+];
+
+let files = [];
+let renamedFiles = [];
+
+function showToast(msg) {
+    const toast = document.getElementById('toast');
+    toast.textContent = msg;
+    toast.style.display = 'block';
+    setTimeout(() => toast.style.display = 'none', 2000);
+}
+
+function cleanKeyword(text) {
+    return text.replace(/\s/g, '').trim();
+}
+
+function extractYear(filename) {
+    const match = filename.match(/(20\d{2})/);
+    return match ? match[1] : '';
+}
+
+function extractType(filename) {
+    const lower = filename.toLowerCase();
+    for (const rule of rules) {
+        if (lower.includes(rule.key.toLowerCase())) {
+            return rule.name;
+        }
+    }
+    return '';
+}
+
+function generateNewName(original, keyword) {
+    const kw = cleanKeyword(keyword);
+    if (!kw) return original;
+    const year = extractYear(original);
+    const typeName = extractType(original);
+    if (typeName) {
+        return year ? `${kw}${year}_${typeName}.pdf` : `${kw}_${typeName}.pdf`;
+    }
+    return year ? `${kw}${year}.pdf` : `${kw}.pdf`;
+}
+
+function extractPrefix(filename) {
+    const name = filename.replace(/\.pdf$/i, '');
+    const idx = name.lastIndexOf('_');
+    return idx !== -1 ? name.substring(0, idx + 1) : name;
+}
+
+async function copyToClipboard(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch (err) {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        try {
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+            return true;
+        } catch (e) {
+            document.body.removeChild(textarea);
+            return false;
+        }
+    }
+}
+
+function doPreview() {
+    const keyword = document.getElementById('keyword').value.trim();
+    const input = document.getElementById('fileInput');
+
+    if (!keyword || !input.files.length) return;
+
+    files = Array.from(input.files).filter(f => f.name.toLowerCase().endsWith('.pdf'));
+    if (!files.length) {
+        showToast('未找到PDF');
+        return;
+    }
+
+    const listDiv = document.getElementById('fileList');
+    listDiv.innerHTML = '';
+
+    files.forEach((file, i) => {
+        const newName = generateNewName(file.name, keyword);
+        const div = document.createElement('div');
+        div.className = 'file-item';
+        div.innerHTML = `
+            <div class="file-info">
+                <div class="file-name">
+                    ${file.name}
+                    <span class="arrow">→</span>
+                    <span class="new-name">${newName}</span>
+                </div>
+                <div class="file-status status-wait" id="status-${i}">待执行</div>
+            </div>
+        `;
+        listDiv.appendChild(div);
+    });
+
+    document.getElementById('listCard').style.display = 'block';
+    document.getElementById('execBtn').style.display = 'block';
+    document.getElementById('shareCard').style.display = 'none';
+}
+
+document.getElementById('fileInput').addEventListener('change', doPreview);
+
+document.getElementById('keyword').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') doPreview();
+});
+
+document.getElementById('execBtn').addEventListener('click', async () => {
+    const keyword = document.getElementById('keyword').value.trim();
+    renamedFiles = [];
+
+    files.forEach((file, i) => {
+        const newName = generateNewName(file.name, keyword);
+        const statusEl = document.getElementById(`status-${i}`);
+
+        const renamedFile = new File([file], newName, { type: file.type });
+        renamedFiles.push({
+            original: file.name,
+            newName: newName,
+            file: renamedFile,
+            prefix: extractPrefix(newName)
+        });
+
+        statusEl.textContent = '已完成';
+        statusEl.className = 'file-status status-done';
+    });
+
+    const shareList = document.getElementById('shareList');
+    shareList.innerHTML = '';
+
+    renamedFiles.forEach((item, i) => {
+        const div = document.createElement('div');
+        div.className = 'file-item';
+        div.innerHTML = `
+            <div class="file-info">
+                <div class="file-name">${item.newName}</div>
+            </div>
+            <button class="btn btn-share" data-index="${i}">分享</button>
+        `;
+        shareList.appendChild(div);
+    });
+
+    document.getElementById('shareCard').style.display = 'block';
+    showToast('完成');
+
+    if (renamedFiles.length > 0) {
+        const prefix = renamedFiles[0].prefix;
+        const copied = await copyToClipboard(prefix);
+        const copyInfo = document.getElementById('copyInfo');
+        if (copied) {
+            copyInfo.textContent = `已复制：${prefix}`;
+            copyInfo.style.display = 'block';
+        } else {
+            copyInfo.textContent = `手动复制：${prefix}`;
+            copyInfo.style.display = 'block';
+        }
+    }
+});
+
+document.getElementById('shareList').addEventListener('click', async (e) => {
+    if (!e.target.classList.contains('btn-share')) return;
+
+    const index = parseInt(e.target.dataset.index);
+    const item = renamedFiles[index];
+
+    if (navigator.share) {
+        try {
+            await navigator.share({
+                files: [item.file],
+                title: item.newName,
+            });
+            showToast('已分享');
+        } catch (err) {
+            if (err.name !== 'AbortError') {
+                showToast('失败：' + err.message);
+            }
+        }
+    } else {
+        showToast('不支持分享');
+    }
+});
+</script>
+</body>
+</html>
